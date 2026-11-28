@@ -640,6 +640,7 @@ fun SubscriptionCard(state: LicenseStore.LicenseState?, liveBytes: Long = 0) {
             )
             val used = (state.volumeUsedBytes + liveBytes).coerceAtLeast(0L)
             val remaining = (total - used).coerceAtLeast(0L)
+            val fraction = ((used.toDouble() / total).coerceIn(0.0, 1.0)).toFloat()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("کل حجم", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -665,6 +666,14 @@ fun SubscriptionCard(state: LicenseStore.LicenseState?, liveBytes: Long = 0) {
                     )
                 }
             }
+            // P9.2.1 (owner request): progress bar back, synced with حجم مصرفی.
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                color = if (state.volumeExhausted) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            )
         } else {
             Text(
                 "حجم: نامحدود",
