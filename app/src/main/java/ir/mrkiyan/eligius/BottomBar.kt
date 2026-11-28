@@ -80,7 +80,7 @@ private fun BarSlot(ico: Ico, label: String, selected: Boolean, enabled: Boolean
         Spacer(Modifier.height(2.dp))
         Text(
             label, fontSize = 10.sp, color = tint, maxLines = 1,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
 }

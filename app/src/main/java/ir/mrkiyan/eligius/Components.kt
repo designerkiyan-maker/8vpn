@@ -231,7 +231,7 @@ fun Pill(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -
             Icon8(Ico.CHECK, fg, 14.dp, strokeW = 2.6f)
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, color = fg, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        Text(text, color = fg, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
 
@@ -264,11 +264,11 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, enabled: Boolean 
                     .clickable(enabled = enabled) { onSelect(v) },
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
-                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (sel) c.onPrimary else c.onSurfaceVariant
-                )
+                    Text(
+                        label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) c.onPrimary else c.onSurfaceVariant
+                    )
             }
         }
     }

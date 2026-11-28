@@ -157,14 +157,19 @@ fun HomeScreen(openLogs: () -> Unit) {
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // ---- Top bar
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            LogoMark(36.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                stringResource(R.string.app_name), Modifier.weight(1f),
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
-            )
+        // ---- Top bar — P9.2.1 (owner request): logo + app name pinned to the
+        // LEFT in BOTH languages (the bar runs in forced LTR).
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LogoMark(36.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         // ---- Status (the connect button lives in the bottom bar)
@@ -555,15 +560,28 @@ fun LicenseExpiryBanner(state: LicenseStore.LicenseState?) {
 }
 
 /**
- * P9.2.1: active-subscription card — plan label, SHAMSI expiry date (owner
- * request) and the volume usage line in MB/GB with Persian digits
- * (e.g. «۳۲۷ مگابایت از ۲۵ گیگابایت مصرف شده»). `liveBytes` carries the
- * current session's rx+tx so the card moves while connected (the server
- * only learns used bytes at session end). Timed plans show «نامحدود».
+ * P9.2.1: active-subscription card — EXACTLY the owner's mock layout:
+ *   plan label
+ *   تاریخ انقضا 1405/10/07        (Shamsi, latin digits)
+ *   ─────────────────────────────
+ *   کل حجم        حجم مصرفی        حجم باقیمانده
+ *   25 گیگ        2.36 گیگ         22.64 گیگ
+ *
+ * `liveBytes` carries the current session's rx+tx so the card moves while
+ * connected (the server only learns used bytes at session end). Timed plans
+ * show «نامحدود» instead of the columns.
  */
 @Composable
 fun SubscriptionCard(state: LicenseStore.LicenseState?, liveBytes: Long = 0) {
     if (state == null || !state.valid || state.offline) return
+
+    fun gig(v: Double): String {
+        val rounded = kotlin.math.round(v * 100.0) / 100.0
+        return if (rounded == kotlin.math.floor(rounded) && rounded < 100.0)
+            "${rounded.toInt()}"
+        else String.format(java.util.Locale.US, "%.2f", rounded)
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -603,7 +621,7 @@ fun SubscriptionCard(state: LicenseStore.LicenseState?, liveBytes: Long = 0) {
             }
             if (expMs != null) {
                 Text(
-                    "تاریخ انقضا: ${JalaliDate.formatShamsi(expMs)}",
+                    "تاریخ انقضا ${JalaliDate.formatShamsiLatin(expMs)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp)
@@ -612,28 +630,41 @@ fun SubscriptionCard(state: LicenseStore.LicenseState?, liveBytes: Long = 0) {
         }
         val total = state.volumeTotalBytes
         if (total != null && total > 0) {
+            // Divider (the owner's mock has a rule line before the stats row).
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 12.dp)
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
             val used = (state.volumeUsedBytes + liveBytes).coerceAtLeast(0L)
-            val fraction = ((used.toDouble() / total).coerceIn(0.0, 1.0)).toFloat()
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                color = if (state.volumeExhausted) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-            )
-            // Owner format: used in MB, total in GB — Persian digits.
-            val usedMb = (used + 1_048_576L - 1) / 1_048_576L   // ceil
-            val totalGb = (total + 1_073_741_824L - 1) / 1_073_741_824L
-            val totalText = if (total >= 1_073_741_824L)
-                "${JalaliDate.toFaDigits(totalGb.toString())} گیگابایت"
-            else
-                "${JalaliDate.toFaDigits(((total + 1_048_576L - 1) / 1_048_576L).toString())} مگابایت"
-            Text(
-                "${JalaliDate.toFaDigits(usedMb.toString())} مگابایت از $totalText مصرف شده",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            val remaining = (total - used).coerceAtLeast(0L)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("کل حجم", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${JalaliDate.toFaDigits(gig(total / 1073741824.0))} گیگ",
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold
+                    )
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("حجم مصرفی", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${JalaliDate.toFaDigits(gig(used / 1073741824.0))} گیگ",
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                        color = if (state.volumeExhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("حجم باقیمانده", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${JalaliDate.toFaDigits(gig(remaining / 1073741824.0))} گیگ",
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                        color = if (state.volumeExhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         } else {
             Text(
                 "حجم: نامحدود",

@@ -54,8 +54,28 @@ object DeviceIdentity {
             .ifBlank { "Android" }
 
     /** P9.2.1 (owner request): the device "serial" shown under the model on
-     *  the devices card — the stable ANDROID_ID already used in device_hash. */
-    fun getSerial(context: Context): String = getAndroidId(context)
+     *  the devices card. Prefers the *#06# serial (IMEI). HONEST LIMITATION:
+     *  since Android 10, Google blocks IMEI reads for normal apps — when the
+     *  platform denies it, the stable ANDROID_ID (already used in
+     *  device_hash) is returned as the fallback serial. */
+    fun getSerial(context: Context): String {
+        runCatching {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+            if (tm != null &&
+                context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                val imei = if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    runCatching { tm.imei }.getOrNull()
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching { tm.deviceId }.getOrNull()
+                }
+                if (!imei.isNullOrBlank()) return imei
+            }
+        }
+        return getAndroidId(context)
+    }
 
     /** Public key as a PEM "PUBLIC KEY" block (SubjectPublicKeyInfo DER). */
     fun getPublicKeyPem(context: Context): String {

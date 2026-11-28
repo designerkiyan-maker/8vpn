@@ -37,6 +37,17 @@ object JalaliDate {
         return "${toFaDigits(j[0].toString())}/$mm/$dd"
     }
 
+    /** "1405/10/07" style Shamsi date with LATIN digits — the owner's latest
+     *  card mock uses this form for the subscription card. */
+    fun formatShamsiLatin(epochMs: Long): String {
+        val d = java.time.Instant.ofEpochMilli(epochMs)
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val j = toJalali(d.year, d.monthValue, d.dayOfMonth)
+        val mm = if (j[1] < 10) "0${j[1]}" else j[1].toString()
+        val dd = if (j[2] < 10) "0${j[2]}" else j[2].toString()
+        return "${j[0]}/$mm/$dd"
+    }
+
     /** Latin digits → Persian digits (۰-۹). */
     fun toFaDigits(s: String): String {
         val fa = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
