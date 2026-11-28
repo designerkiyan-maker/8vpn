@@ -113,8 +113,8 @@ android {
         applicationId = "ir.mrkiyan.eligius"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.3.17"
+        versionCode = 27
+        versionName = "1.3.18"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Embedded Ed25519 license-signing public keys (docs 04 §6.1, 06 §9).
