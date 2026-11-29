@@ -119,20 +119,21 @@ class Class_License_Manager {
         return $this->volume_fields_for($license->plan_key, (int) ($license->used_bytes ?? 0));
     }
 
-    /** P9.2: quota fields for a (plan_key, used) pair — also used by the usage route. */
+    /** P9.2: quota fields for a (plan_key, used) pair — also used by the usage route.
+     *  P9.2.1 (owner «۱۰ روز ۱۰ گیگ» on the trial row): the quota is driven
+     *  PURELY by volume_gb — plan_type no longer gates it, so a trial/free/
+     *  timed row with a set volume enforces the quota too. */
     public function volume_fields_for($plan_key, $used) {
         global $wpdb;
         $plan = $wpdb->get_row($wpdb->prepare(
-            "SELECT plan_type, volume_gb FROM {$wpdb->prefix}eligius_plans WHERE plan_key = %s LIMIT 1",
+            "SELECT volume_gb FROM {$wpdb->prefix}eligius_plans WHERE plan_key = %s LIMIT 1",
             (string) $plan_key
         ));
         if ('' !== $wpdb->last_error) {
             // Fail-open: a broken plans read must never invalidate a license.
             $plan = null;
         }
-        $total = (null !== $plan && 'timed' !== (string) $plan->plan_type)
-            ? Class_Volume::quota_bytes($plan->volume_gb)
-            : null;
+        $total = (null !== $plan) ? Class_Volume::quota_bytes($plan->volume_gb) : null;
         $used = max(0, (int) $used);
         return [
             'volume_used_bytes'  => $used,

@@ -29,16 +29,10 @@ class Class_Plans_Admin {
     }
 
     private function __construct() {
-        add_action('admin_menu', function () {
-            add_submenu_page(
-                'eligius-sub',
-                'پلن‌ها',
-                'پلن‌ها',
-                'manage_options',
-                'eligius-plans',
-                [self::class, 'render']
-            );
-        });
+        // NOTE: the «پلن‌ها» SUBMENU is registered centrally in
+        // Class_Admin_Menu (admin-menu.php, page slug eligius-plans).
+        // Registering it here too duplicated the menu in wp-admin
+        // (owner bug report — two «پلن‌ها» entries).
         add_action('admin_post_eligius_plans_save', [self::class, 'handle_save']);
         add_action('admin_post_eligius_plans_delete', [self::class, 'handle_delete']);
         add_action('admin_post_eligius_plans_toggle', [self::class, 'handle_toggle']);
