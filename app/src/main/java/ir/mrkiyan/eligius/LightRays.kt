@@ -65,7 +65,6 @@ uniform float uHaze;
 uniform float uAtmosphere;
 uniform float uIntensity;
 uniform float4 uShadow;
-uniform float4 uPulses[4];
 uniform float2 uIntro;
 uniform float uLight;
 uniform float uOpacity;
@@ -95,7 +94,8 @@ half4 main(float2 fragCoord) {
   float2 dir = delta / max(dist, 1e-4);
   float cosAngle = dot(dir, uAim);
   float angle = cosAngle + uDistortion * sin(uTime * 2.0 + dist * 0.02) * 0.2;
-  float slope = fwidth(angle);
+  // fwidth() is avoided — AGSL-safe manual derivative (X+Y spans).
+  float slope = max(abs(dFdx(angle)), abs(dFdy(angle)));
   float depth = dist / uReach;
 
   float source = exp(-depth * depth * 9.0) * 0.9 + exp(-depth * 3.2) * 0.25;
@@ -141,14 +141,8 @@ half4 main(float2 fragCoord) {
     rayLight *= 1.0 - uShadow.z * 0.62 * shadeMask;
   }
 
-  float boost = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float4 wave = uPulses[i];
-    if (wave.z <= 0.0) continue;
-    float x = (depth - wave.x) / wave.y;
-    boost += wave.z * exp(-x * x);
-  }
-  float light = (rayLight * (1.0 + boost) + glowLight) * reveal;
+  // No pulse array (CONFIG.clickPulse=false → pulses always empty).
+  float light = (rayLight + glowLight) * reveal;
 
   if (uNoise > 0.0) {
     float n = fract(sin(dot(coord * 0.02 + uTime * 0.1, float2(12.9898, 78.233))) * 43758.5453123);
@@ -236,13 +230,6 @@ fun LightRaysBackground(modifier: Modifier = Modifier, alpha: Float, active: Boo
             shader.setFloatUniform("uAtmosphere", 1f)
             shader.setFloatUniform("uIntensity", 1f)
             shader.setFloatUniform("uShadow", 0f, 0f, 0f, 16f)
-            shader.setFloatUniform(
-                "uPulses",
-                floatArrayOf(
-                    0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-                    0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f
-                )
-            )
             shader.setFloatUniform("uIntro", 2.6f, 1f)
             shader.setFloatUniform("uLight", 0f)
             shader.setFloatUniform("uOpacity", 1f)

@@ -168,13 +168,13 @@ fun HomeScreen(openLogs: () -> Unit) {
             animationSpec = tween(700),
             label = "lightRays"
         )
-        if (isDark) {
-            LightRaysBackground(
-                Modifier.fillMaxSize(),
-                alpha = raysAlpha,
-                active = live || raysAlpha > 0.01f
-            )
-        }
+        // P9.2.1: always render (both themes) — the shader is tuned for the
+        // dark background, but owner expects it on connect regardless.
+        LightRaysBackground(
+            Modifier.fillMaxSize(),
+            alpha = raysAlpha,
+            active = live || raysAlpha > 0.01f
+        )
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
