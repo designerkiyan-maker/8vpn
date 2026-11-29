@@ -50,8 +50,12 @@ fun LicenseStatusDialog(
             "سهمیه حجم این اشتراک به پایان رسیده است. برای ادامه می‌توانید اشتراک حجمی بالاتر یا اشتراک زمان‌دار (نامحدود) تهیه کنید.",
             true
         )
-        error == "OFFLINE_GRACE_EXPIRED" || error?.startsWith("SUBSCRIPTION_EXPIRED") == true ||
-            error == "NO_ACTIVE_LICENSE" -> Quadruple(
+        error == "NO_ACTIVE_LICENSE" -> Quadruple(
+            "خرید اشتراک",
+            "شما اشتراک فعالی ندارید. برای استفاده از VPN، اشتراک تهیه کنید.",
+            true
+        )
+        error == "OFFLINE_GRACE_EXPIRED" || error?.startsWith("SUBSCRIPTION_EXPIRED") == true -> Quadruple(
             "اشتراک منقضی شده",
             "اشتراک فعال یا اعتبار آفلاین شما به پایان رسیده است. برای ادامه، اشتراک جدید تهیه کنید.",
             true

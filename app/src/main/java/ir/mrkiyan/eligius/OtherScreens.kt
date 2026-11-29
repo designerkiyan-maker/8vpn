@@ -35,12 +35,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -140,6 +142,8 @@ fun AccountScreen(back: () -> Unit) {
     var upd by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
 
     var pendingUpdate by remember { mutableStateOf<Updater.Info?>(null) }
+    // P9.2.1 (owner directive): logout asks first.
+    var confirmLogout by remember { mutableStateOf(false) }
     val session by AuthStore.flow.collectAsStateWithLifecycle()
     val profile by AuthStore.profile.collectAsStateWithLifecycle()
     val usage by Engine.usage.collectAsStateWithLifecycle()
@@ -253,16 +257,37 @@ fun AccountScreen(back: () -> Unit) {
             }
             ShareQrCard()
             DevicesCard()
+            // P9.2.1 (owner directive): ALL state-changing operations ask first —
+            // logout disconnects the tunnel and drops the session.
             Button(
-                onClick = {
-                    TunnelService.stop(ctx)   // disconnect before dropping the session
-                    AuthStore.logout()
-                },
+                onClick = { confirmLogout = true },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = c.error.copy(alpha = 0.12f), contentColor = c.error)
             ) { Text(stringResource(R.string.logout), fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.height(96.dp))
+
+            // P9.2.1 (owner directive): logout confirmation — the tunnel is
+            // stopped and the session dropped, so it must never fire blindly.
+            if (confirmLogout) {
+                AlertDialog(
+                    onDismissRequest = { confirmLogout = false },
+                    title = { Text(stringResource(R.string.logout), fontWeight = FontWeight.Bold) },
+                    text = { Text("آیا مطمئن هستید که می‌خواهید از حساب کاربری خود خارج شوید؟") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmLogout = false
+                            TunnelService.stop(ctx)   // disconnect before dropping the session
+                            AuthStore.logout()
+                        }) {
+                            Text("بله، خارج می‌شوم", fontWeight = FontWeight.Bold, color = c.error)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmLogout = false }) { Text("انصراف") }
+                    }
+                )
+            }
         }
     }
 }

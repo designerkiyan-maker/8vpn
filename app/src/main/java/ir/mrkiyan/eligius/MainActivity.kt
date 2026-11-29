@@ -135,9 +135,19 @@ private fun Root(onLanguageChanged: () -> Unit) {
                 } else {
                     licenseDialogError = gate.error
                     licenseDialogActiveDevice = gate.activeDeviceId
-                    licenseDialogVisible = true
                     screen = HOME
-                    trialBannerVisible = (gate.error == "NO_ACTIVE_LICENSE" && gate.trialEligible)
+                    // P9.2.1 (owner flow directive): NO active subscription →
+                    //   • trial unused  → the FREE-TRIAL modal comes first;
+                    //   • trial used    → the PURCHASE modal.
+                    // The two modals are mutually exclusive; dismissing the
+                    // trial modal hands over to the purchase dialog.
+                    if (gate.error == "NO_ACTIVE_LICENSE" && gate.trialEligible) {
+                        trialBannerVisible = true
+                        licenseDialogVisible = false
+                    } else {
+                        trialBannerVisible = false
+                        licenseDialogVisible = true
+                    }
                 }
             }
         } else if (st.phase != Phase.STOPPING) {
@@ -147,16 +157,24 @@ private fun Root(onLanguageChanged: () -> Unit) {
 
     val glow = LocalExtra.current.a
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Phase 5b trial grant banner — driven by the server-reported
-        // eligibility only; on success the license is re-fetched from the
-        // backend (ensureValid) and the banner disappears.
+        // Phase 5b trial grant MODAL (P9.2.1 owner request — was a banner) —
+        // driven by the server-reported eligibility only; on success the
+        // license is re-fetched from the backend (ensureValid).
         if (screen == HOME && trialBannerVisible) {
-            TrialGrantBanner(onTrialGranted = {
-                scope.launch {
-                    val g = LicenseStore.ensureValid()
-                    trialBannerVisible = !g.isValid
+            TrialGrantBanner(
+                onTrialGranted = {
+                    scope.launch {
+                        val g = LicenseStore.ensureValid()
+                        trialBannerVisible = !g.isValid
+                    }
+                },
+                onDismiss = {
+                    // Owner flow: «بعداً» → hand over to the PURCHASE modal
+                    // (licenseDialogError already holds NO_ACTIVE_LICENSE).
+                    trialBannerVisible = false
+                    licenseDialogVisible = true
                 }
-            })
+            )
         }
         Box(Modifier.weight(1f)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

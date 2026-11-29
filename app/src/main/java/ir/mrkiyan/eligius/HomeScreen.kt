@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ir.mrkiyan.eligius.api.RetrofitClient
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -277,16 +278,6 @@ fun HomeScreen(openLogs: () -> Unit) {
             liveBytes = if (live) totalRx + totalTx else finishedSessionBytes
         )
 
-        // ---- Last / Current Connection Info Card (persists after disconnect)
-        Spacer(Modifier.height(16.dp))
-        LastConnectionCard(
-            live = live && !paused,
-            durationMs = if (live) liveDurationMs else lastSession?.durationMs ?: 0L,
-            downloadBytes = if (live) totalRx else lastSession?.rxBytes ?: 0L,
-            uploadBytes = if (live) totalTx else lastSession?.txBytes ?: 0L,
-            speedBps = if (live) (speed ?: 0L) else lastSession?.avgSpeedBps ?: 0L
-        )
-
         Spacer(Modifier.height(96.dp))
     }
 }
@@ -422,7 +413,7 @@ fun ConnectButton(phase: Phase, onClick: () -> Unit, diameter: Dp = 158.dp) {
         }
         Box(
             Modifier.size(diameter).scale(if (busy) breathe else 1f).clip(CircleShape)
-                .background(c.surfaceContainerHigh).border(1.dp, c.outlineVariant, CircleShape)
+                .background(c.surfaceContainerHigh.copy(alpha = 0f)).border(1.dp, c.outlineVariant, CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
@@ -630,14 +621,7 @@ fun SubscriptionCard(state: LicenseStore.LicenseState?, liveBytes: Long = 0) {
         }
         val total = state.volumeTotalBytes
         if (total != null && total > 0) {
-            // Divider (the owner's mock has a rule line before the stats row).
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 12.dp)
-                    .height(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            )
+            Spacer(Modifier.height(12.dp))
             val used = (state.volumeUsedBytes + liveBytes).coerceAtLeast(0L)
             val remaining = (total - used).coerceAtLeast(0L)
             val fraction = ((used.toDouble() / total).coerceIn(0.0, 1.0)).toFloat()
@@ -706,49 +690,75 @@ private fun SubscriptionCardPreview() {
     }
 }
 /**
- * Phase 5: Trial grant banner — shown when the user has NO valid license
- * (NO_ACTIVE_LICENSE) and the account hasn't used its trial yet. Tapping
- * triggers POST /licenses/trial via AuthStore.grantTrial().
+ * Phase 5 → P9.2.1 (owner request): Trial grant MODAL — shown when the user
+ * has NO valid license (NO_ACTIVE_LICENSE) and the account hasn't used its
+ * trial yet. Confirming triggers POST /licenses/trial via
+ * AuthStore.grantTrial(). Confirming is a user decision, so the dialog has
+ * an explicit «بعداً» dismiss path (onDismiss).
  *
- * Phase 5b: visibility is SERVER-driven — MainActivity shows this banner
+ * Phase 5b: visibility is SERVER-driven — MainActivity shows this dialog
  * only when the gate reports NO_ACTIVE_LICENSE with trial_eligible=true
  * (backend gate = has_trial_ever). Never rendered from local cache state.
  */
 @Composable
-fun TrialGrantBanner(onTrialGranted: () -> Unit) {
+fun TrialGrantBanner(onTrialGranted: () -> Unit, onDismiss: () -> Unit = {}) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var granting by remember { androidx.compose.runtime.mutableStateOf(false) }
     var granted by remember { androidx.compose.runtime.mutableStateOf(false) }
     var grantError by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // P9.2.1 (owner bug report: modal said «۳۰ روز» while the panel had
+    // 10 days/10GB): the modal reads the TRIAL plan row from /plans — the
+    // same data the server grant uses — with hardcoded values only as a
+    // network-failure fallback.
+    var trialPlan by remember { mutableStateOf<ir.mrkiyan.eligius.api.model.PlanData?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching {
+            val response = RetrofitClient.licenseApi.getPlans()
+            response.body()?.data?.plans?.firstOrNull { it.isTrial }?.let { trialPlan = it }
+        }
+    }
+    val days = trialPlan?.durationDays ?: 30
+    val volumeGb = trialPlan?.volumeGb
 
-    if (granted) return
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .background(
-                MaterialTheme.colorScheme.primaryContainer,
-                RoundedCornerShape(12.dp)
-            )
-            .padding(16.dp)
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
             Text(
-                "دوره رایگان ۳۰ روزه",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                trialPlan?.label?.takeIf { it.isNotBlank() } ?: "دوره رایگان ${days} روزه",
+                fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "۳۰ روز رایگان با تمام امکانات — فقط یک مرتبه برای هر حساب",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            Spacer(Modifier.height(8.dp))
-            if (granting) {
-                androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
+        },
+        text = {
+            Column {
+                Text(
+                    "$days روز رایگان" +
+                        (volumeGb?.let { " — $it گیگابایت" } ?: " — حجم نامحدود") +
+                        " — فقط یک مرتبه برای هر حساب. شروع کنید؟"
+                )
+                if (granted) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "دوره رایگان روی حساب شما فعال شد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                grantError?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("trial_banner_error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (granted) {
+                androidx.compose.material3.TextButton(onClick = onTrialGranted) { Text("متوجه شدم") }
+            } else if (granting) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp))
             } else {
                 androidx.compose.material3.Button(
                     onClick = {
@@ -766,19 +776,15 @@ fun TrialGrantBanner(onTrialGranted: () -> Unit) {
                             granting = false
                         }
                     }
-                ) { Text("شروع دوره رایگان") }
+                ) { Text("شروع دوره رایگان", fontWeight = FontWeight.Bold) }
             }
-            grantError?.let { err ->
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("trial_banner_error")
-                )
+        },
+        dismissButton = {
+            if (!granting) {
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text(if (granted) "بستن" else "بعداً") }
             }
         }
-    }
+    )
 }
 
 /**
