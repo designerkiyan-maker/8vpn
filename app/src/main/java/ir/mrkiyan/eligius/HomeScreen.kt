@@ -90,9 +90,10 @@ private fun fmtRate(b: Long): String = when {
 fun HomeScreen(openLogs: () -> Unit) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val s by SettingsStore.flow.collectAsStateWithLifecycle()
+    val isDark = isDark(s)
     // Phase 3: license state for the expiry banner (Roadmap P3 — <=7 days).
     val licenseState by LicenseStore.licenseState.collectAsStateWithLifecycle()
-    val s by SettingsStore.flow.collectAsStateWithLifecycle()
     val st by Engine.status.collectAsStateWithLifecycle()
     val ping by Engine.pingMs.collectAsStateWithLifecycle()
     val rx by Engine.rxBps.collectAsStateWithLifecycle()
@@ -154,6 +155,26 @@ fun HomeScreen(openLogs: () -> Unit) {
 
         LicenseExpiryBanner(licenseState)
 
+    // P9.2.1 (owner request): the LightRays god-rays background — fades in
+    // while the tunnel is connected and fades out on disconnect. Dark theme
+    // only (the shader is tuned for the dark background).
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        val raysAlpha by animateFloatAsState(
+            if (live) 1f else 0f,
+            animationSpec = tween(700),
+            label = "lightRays"
+        )
+        if (isDark) {
+            LightRaysBackground(
+                Modifier.fillMaxSize(),
+                alpha = raysAlpha,
+                active = live || raysAlpha > 0.01f
+            )
+        }
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -280,6 +301,7 @@ fun HomeScreen(openLogs: () -> Unit) {
 
         Spacer(Modifier.height(96.dp))
     }
+    }   // end of the rays/background Box
 }
 
 /** Capacity of the home graph window, in one-second samples. */
