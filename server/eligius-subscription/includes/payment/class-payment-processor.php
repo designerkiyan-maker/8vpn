@@ -20,6 +20,7 @@ namespace Eligius_Sub\Payment;
 defined('ABSPATH') || exit;
 
 use Eligius_Sub\Core\Class_Audit_Log_Repository;
+use Eligius_Sub\Core\Class_Credit_Manager;
 use Eligius_Sub\Core\Class_License_Repository;
 use Eligius_Sub\License\Class_License_Manager;
 
@@ -44,7 +45,7 @@ class Class_Payment_Processor {
      * @return array{payment_id:int, gateway:string, authority:string,
      *               redirect_url:string, amount_irt:int, expires_in:int}|\WP_Error
      */
-    public function create_payment(int $user_id, string $plan_key, string $gateway_key) {
+    public function create_payment(int $user_id, string $plan_key, string $gateway_key, bool $use_credit = false) {
         global $wpdb;
 
         $manager = Class_License_Manager::instance();
@@ -65,19 +66,24 @@ class Class_Payment_Processor {
             );
         }
 
-        // Trial guard: an account that already used the trial cannot buy the
-        // trial again — and cannot pay FOR the trial plan (blocked above).
+        // P9.2.4: apply wallet credits (up to 20% of the price) when asked.
         $amount_irt = (int) $plan->price_irt;
+        $credits_used = 0;
+        if ($use_credit && $amount_irt > 0) {
+            $credits_used = Class_Credit_Manager::max_redeemable($user_id, $amount_irt);
+        }
+        $pay_amount_irt = $amount_irt - $credits_used;
+
         $description = sprintf('Eligius %s (%d days)', $plan->label, (int) $plan->duration_days);
 
         try {
             $initiated = $adapter->initiate_payment([
-                'amount_irt'  => $amount_irt,
+                'amount_irt'  => $pay_amount_irt,
                 'description' => $description,
                 'user_id'     => $user_id,
                 'plan_key'    => $plan_key,
                 'callback_url'=> $adapter->get_callback_url(),
-                'metadata'    => ['user_id' => $user_id, 'plan_key' => $plan_key],
+                'metadata'    => ['user_id' => $user_id, 'plan_key' => $plan_key, 'credits_used' => $credits_used],
             ]);
         } catch (\Exception $e) {
             Class_Audit_Log_Repository::insert_audit([
@@ -89,6 +95,13 @@ class Class_Payment_Processor {
             return new \WP_Error('GATEWAY_UNAVAILABLE', 'Gateway request failed.', ['status' => 503]);
         }
 
+        // P9.2.4: settle the redemption in the ledger BEFORE charging.
+        if ($credits_used > 0) {
+            if (null === Class_Credit_Manager::add($user_id, 'redeem', -$credits_used, null, 0)) {
+                return new \WP_Error('eligius_db_error', 'Credit redemption failed.', ['status' => 500]);
+            }
+        }
+
         // Insert AFTER a successful gateway response — gateway_ref = authority
         // (UNIQUE, docs 02 §2.3).
         $ok = $wpdb->insert($wpdb->prefix . 'eligius_payments', [
@@ -96,25 +109,32 @@ class Class_Payment_Processor {
             'gateway'             => $gateway_key,
             'gateway_ref'         => (string) $initiated['authority'],
             'authority'           => (string) $initiated['authority'],
-            'amount'              => $amount_irt,
+            'amount'              => $pay_amount_irt,
             'currency'            => 'IRT',
             'plan_key'            => (string) $plan->plan_key,
             'plan_duration_days'  => (int) $plan->duration_days,
             'status'              => 'INITIATED',
             'initiated_at'        => gmdate('Y-m-d H:i:s'),
+            'credits_used'        => $credits_used,
         ]);
         if (false === $ok || '' !== $wpdb->last_error) {
             return new \WP_Error('eligius_db_insert_failed', 'Payment insert failed.', ['status' => 500]);
         }
         $payment_id = (int) $wpdb->insert_id;
 
+        // Attach the ledger entry to the payment row id.
+        if ($credits_used > 0) {
+            $wpdb->update($wpdb->prefix . 'eligius_credit_events', ['payment_id' => $payment_id], ['payment_id' => 0, 'user_id' => $user_id, 'type' => 'redeem']);
+        }
+
         return [
-            'payment_id'   => $payment_id,
-            'gateway'      => $gateway_key,
-            'authority'    => (string) $initiated['authority'],
-            'redirect_url' => (string) $initiated['redirect_url'],
-            'amount_irt'   => $amount_irt,
-            'expires_in'   => 1800,
+            'payment_id'    => $payment_id,
+            'gateway'       => $gateway_key,
+            'authority'     => (string) $initiated['authority'],
+            'redirect_url'  => (string) $initiated['redirect_url'],
+            'amount_irt'    => $pay_amount_irt,
+            'credits_used'  => $credits_used,
+            'expires_in'    => 1800,
         ];
     }
 
@@ -280,8 +300,20 @@ class Class_Payment_Processor {
                 'gateway'    => $gateway_key,
                 'ref_id'     => $verify['ref_id'],
                 'amount_irt' => (int) $payment->amount,
+                'credits_used' => (int) ($payment->credits_used ?? 0),
             ],
         ]);
+
+        // P9.2.4: loyalty — cashback on the charged amount + referral reward
+        // on the invitee's first paid purchase. Post-commit, best effort.
+        if ($verify['paid'] ?? true) {
+            Class_Credit_Manager::on_payment_verified(
+                (int) $payment->user_id,
+                (int) $payment->id,
+                (int) $payment->amount,
+                (int) ($payment->credits_used ?? 0)
+            );
+        }
 
         return ['status' => 'VERIFIED', 'duplicate' => false, 'payment_id' => (int) $payment->id, 'license_id' => $licenseId];
     }

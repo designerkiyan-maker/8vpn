@@ -88,6 +88,7 @@ class Class_Payment_Controller extends Class_Api_Controller {
 
         $plan_key = sanitize_key((string) $request->get_param('plan_key'));
         $gateway  = sanitize_key((string) $request->get_param('gateway'));
+        $use_credit = in_array((string) $request->get_param('use_credit'), ['1', 'true', 'yes'], true);
 
         if ('' === $plan_key || '' === $gateway) {
             return self::fail('VALIDATION_ERROR', 'plan_key and gateway are required.', 400);
@@ -96,7 +97,8 @@ class Class_Payment_Controller extends Class_Api_Controller {
         $result = Class_Payment_Processor::instance()->create_payment(
             get_current_user_id(),
             $plan_key,
-            $gateway
+            $gateway,
+            $use_credit
         );
         if (is_wp_error($result)) {
             return self::fail_wp_error($result);

@@ -300,6 +300,233 @@ $res = dispatch('POST', '/licenses/activate-free', $hashC, array('plan_key' => '
 T('L9g. free activation with an ACTIVE subscription → 409 eligius_license_exists',
     409 === $res->get_status() && 'eligius_license_exists' === err_code_of($res));
 
+// L10 (P9.2.2): an EXHAUSTED but unexpired trial is replaced IMMEDIATELY by a
+// purchase. The trial is a 1 GB volume trial; used reaches the quota; then a
+// bought plan activates — the new ACTIVE license must be current right away
+// (started_at ≈ now) and the trial must be retired (REVOKED) so the status
+// stops serving "volume exhausted".
+$uF = find_user($wpdb, 'p6ep-uF');
+$wpdb->query("DELETE FROM wp_eligius_device_transfers WHERE user_id = $uF");
+$wpdb->query("DELETE FROM wp_eligius_license_events WHERE license_id IN (SELECT id FROM (SELECT id FROM wp_eligius_licenses WHERE user_id = $uF) t)");
+$wpdb->query("DELETE FROM wp_eligius_licenses WHERE user_id = $uF");
+$wpdb->query("DELETE FROM wp_eligius_devices WHERE user_id = $uF");
+$wpdb->query("DELETE FROM wp_eligius_plans WHERE plan_key IN ('ep-vol')");
+$wpdb->insert("wp_eligius_plans", array(
+    'plan_key' => 'ep-vol', 'label' => 'EP Volume', 'plan_type' => 'volume', 'volume_gb' => 1,
+    'duration_days' => 30, 'price_irt' => 99000, 'is_trial' => 0, 'sort' => 90, 'is_active' => 1,
+    'created_at' => gmdate('Y-m-d H:i:s'),
+));
+// Trial plan row carries a quota (owner flow: trial = 10 days / 10 GB etc).
+$trialRow = $wpdb->get_row("SELECT id FROM wp_eligius_plans WHERE is_trial = 1 ORDER BY id ASC LIMIT 1");
+$trialOldVol = $wpdb->get_var("SELECT volume_gb FROM wp_eligius_plans WHERE id = " . (int) $trialRow->id);
+$wpdb->update('wp_eligius_plans', array('volume_gb' => 1), array('id' => (int) $trialRow->id));
+
+$hashF = str_repeat('f', 60) . 'ffff';
+Class_Device_Repository::create($uF, $hashF, 'pk-f', 'Uf Dev', 1, 'test');
+clear_rl(array(
+    array('trial_user', $uF, 86400), array('trial_ip', '127.0.0.1', 3600),
+    array('usage_user', $uF, 3600), array('usage_ip', '127.0.0.1', 3600),
+));
+wp_set_current_user($uF);
+$res = dispatch('POST', '/licenses/trial', $hashF);
+T('L10a. trial grant (fresh account) → 201', 201 === $res->get_status());
+// Consume the trial quota: report 1 GiB → used == quota → exhausted.
+$res = dispatch('POST', '/licenses/usage', $hashF, array('rx_bytes' => 1073741824, 'tx_bytes' => 0));
+$d = $res->get_data()['data'] ?? array();
+T('L10b. trial quota exhausted (1 GiB reported, exhausted flag)',
+    true === ($d['volume_exhausted'] ?? false));
+$trialLic = $wpdb->get_row("SELECT * FROM wp_eligius_licenses WHERE user_id = $uF AND status = 'TRIAL' ORDER BY id DESC LIMIT 1");
+// "Purchase": activate monthly directly (callback-equivalent, same core path).
+$manager = \Eligius_Sub\License\Class_License_Manager::instance();
+$devF = Class_Device_Repository::find_by_hash($uF, $hashF);
+$activated = $manager->activate_license($uF, 'monthly', 0, (int) $devF->id);
+T('L10c. purchase succeeds (monthly ACTIVE)',
+    !is_wp_error($activated) && (int) $activated > 0);
+$fresh = $wpdb->get_row($wpdb->prepare("SELECT * FROM wp_eligius_licenses WHERE id = %d", (int) $activated));
+T('L10d. new paid license started NOW (replacement, not at trial expiry)',
+    $fresh && 'ACTIVE' === $fresh->status
+    && abs(strtotime($fresh->started_at) - time()) < 120);
+$trialAfter = $wpdb->get_row("SELECT status FROM wp_eligius_licenses WHERE id = " . (int) $trialLic->id);
+T('L10e. exhausted trial retired (REVOKED)',
+    $trialAfter && 'REVOKED' === $trialAfter->status);
+$res = dispatch('GET', '/licenses/status', $hashF);
+$d = $res->get_data()['data'] ?? array();
+T('L10f. status now serves the PAID plan, not the exhausted trial',
+    200 === $res->get_status() && true === ($d['valid'] ?? false)
+    && 'monthly' === ($d['plan_key'] ?? '')
+    && false === ($d['volume_exhausted'] ?? true));
+
+// Cleanup L10 fixtures.
+$wpdb->update('wp_eligius_plans', array('volume_gb' => $trialOldVol), array('id' => (int) $trialRow->id));
+$wpdb->query("DELETE FROM wp_eligius_plans WHERE plan_key = 'ep-vol'");
+$wpdb->query("DELETE FROM wp_eligius_device_transfers WHERE user_id = $uF");
+$wpdb->query("DELETE FROM wp_eligius_license_events WHERE license_id IN (SELECT id FROM (SELECT id FROM wp_eligius_licenses WHERE user_id = $uF) t)");
+$wpdb->query("DELETE FROM wp_eligius_licenses WHERE user_id = $uF");
+$wpdb->query("DELETE FROM wp_eligius_devices WHERE user_id = $uF");
+
+// L11 (P9.2.3): daily-free retention plan — after the trial is spent and no
+// paid license exists, the user gets 200 MB/day; quota exhausted → gate
+// blocks; next UTC day resets.
+$uG = find_user($wpdb, 'p6ep-uG');
+$wpdb->query("DELETE FROM wp_eligius_device_transfers WHERE user_id = $uG");
+$wpdb->query("DELETE FROM wp_eligius_license_events WHERE license_id IN (SELECT id FROM (SELECT id FROM wp_eligius_licenses WHERE user_id = $uG) t)");
+$wpdb->query("DELETE FROM wp_eligius_licenses WHERE user_id = $uG");
+$wpdb->query("DELETE FROM wp_eligius_devices WHERE user_id = $uG");
+$hashG = str_repeat('f', 60) . '8888';
+Class_Device_Repository::create($uG, $hashG, 'pk-g', 'Ug Dev', 1, 'test');
+clear_rl(array(
+    array('trial_user', $uG, 86400), array('trial_ip', '127.0.0.1', 3600),
+    array('usage_user', $uG, 3600), array('usage_ip', '127.0.0.1', 3600),
+));
+wp_set_current_user($uG);
+// 1) Fresh account (no trial yet) → NO_ACTIVE_LICENSE, no daily-free yet.
+$res = dispatch('GET', '/licenses/status', $hashG);
+$d = $res->get_data()['data'] ?? array();
+T('L11a. fresh account (trial unused) → NO_ACTIVE_LICENSE, no daily-free',
+    200 === $res->get_status() && 'NO_ACTIVE_LICENSE' === ($d['error'] ?? '')
+    && true === ($d['trial_eligible'] ?? false));
+// 2) Grant trial, then EXPIRE it (like 10 days passing).
+$res = dispatch('POST', '/licenses/trial', $hashG);
+T('L11b. trial grant → 201', 201 === $res->get_status());
+$wpdb->query("UPDATE wp_eligius_licenses SET expires_at = '2020-01-01 00:00:00' WHERE user_id = $uG AND status = 'TRIAL'");
+// 3) Now status should serve the DAILY-FREE license.
+$res = dispatch('GET', '/licenses/status', $hashG);
+$d = $res->get_data()['data'] ?? array();
+T('L11c. after trial consumed → daily-free ACTIVE 200MB served',
+    200 === $res->get_status() && true === ($d['valid'] ?? false)
+    && 'daily_free' === ($d['plan_key'] ?? '')
+    && 209715200 === (int) ($d['volume_total_bytes'] ?? 0)
+    && 0 === (int) ($d['volume_used_bytes'] ?? -1));
+// 4) Consume 200 MB → exhausted → gate blocks.
+$res = dispatch('POST', '/licenses/usage', $hashG, array('rx_bytes' => 209715200, 'tx_bytes' => 0));
+$d = $res->get_data()['data'] ?? array();
+T('L11d. daily 200MB consumed → exhausted=true',
+    true === ($d['volume_exhausted'] ?? false));
+$res = dispatch('GET', '/licenses/validate', $hashG);
+T('L11e. validate → 403 VOLUME_EXHAUSTED (daily quota spent)',
+    403 === $res->get_status() && 'VOLUME_EXHAUSTED' === err_code_of($res));
+// 5) Simulate next UTC day (reset).
+$wpdb->query("UPDATE wp_eligius_licenses SET expires_at = '2020-01-01 00:00:00' WHERE user_id = $uG AND plan_key = 'daily_free'");
+$res = dispatch('GET', '/licenses/status', $hashG);
+$d = $res->get_data()['data'] ?? array();
+T('L11f. next day → daily-free reset to 0 used, valid again',
+    200 === $res->get_status() && true === ($d['valid'] ?? false)
+    && 0 === (int) ($d['volume_used_bytes'] ?? -1));
+
+// Cleanup L11.
+$wpdb->query("DELETE FROM wp_eligius_device_transfers WHERE user_id = $uG");
+$wpdb->query("DELETE FROM wp_eligius_license_events WHERE license_id IN (SELECT id FROM (SELECT id FROM wp_eligius_licenses WHERE user_id = $uG) t)");
+$wpdb->query("DELETE FROM wp_eligius_licenses WHERE user_id = $uG");
+$wpdb->query("DELETE FROM wp_eligius_devices WHERE user_id = $uG");
+
+// L12 (P9.2.4): loyalty wallet + referral.
+$uH = find_user($wpdb, 'p6ep-uH');  // inviter
+$uI = find_user($wpdb, 'p6ep-uI');  // invitee
+foreach (array($uH, $uI) as $u) {
+    $wpdb->query("DELETE FROM wp_eligius_device_transfers WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_license_events WHERE license_id IN (SELECT id FROM (SELECT id FROM wp_eligius_licenses WHERE user_id = $u) t)");
+    $wpdb->query("DELETE FROM wp_eligius_licenses WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_payments WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_devices WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_credit_events WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_referrals WHERE inviter_id = $u OR invitee_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_referral_codes WHERE user_id = $u");
+}
+$hashH = str_repeat('f', 60) . 'aaaaH';
+$hashI = str_repeat('f', 60) . 'bbbbI';
+Class_Device_Repository::create($uH, $hashH, 'pk-h', 'Uh Dev', 1, 'test');
+Class_Device_Repository::create($uI, $hashI, 'pk-i', 'Ui Dev', 1, 'test');
+$devH = Class_Device_Repository::find_by_hash($uH, $hashH);
+$devI = Class_Device_Repository::find_by_hash($uI, $hashI);
+
+// L12a: inviter fetches their code.
+wp_set_current_user($uH);
+clear_rl(array(array('referral_bind_user', $uH, 3600), array('referral_bind_user', $uI, 3600)));
+$res = dispatch('GET', '/referrals/me', $hashH);
+$d = $res->get_data()['data'] ?? array();
+T('L12a. inviter gets a referral code', 200 === $res->get_status() && 6 === strlen((string) ($d['code'] ?? '')));
+$code = (string) ($d['code'] ?? '');
+
+// L12b: invitee binds the code.
+wp_set_current_user($uI);
+$res = dispatch('POST', '/referrals/bind', $hashI, array('code' => $code));
+T('L12b. invitee binds inviter code → 201', 201 === $res->get_status());
+$res = dispatch('POST', '/referrals/bind', $hashI, array('code' => $code));
+T('L12b2. duplicate bind → 409', 409 === $res->get_status());
+
+// L12c: invitee makes the FIRST paid purchase via mock gateway.
+wp_set_current_user($uI);
+clear_rl(array(
+    array('payment_create_user', $uI, 3600),
+    array('payment_callback_ip', '127.0.0.1', 300),
+));
+require_once __DIR__ . '/class-mock-gateway.php';
+add_filter('eligius_sub_payment_gateway_instance', function () { return new \Eligius_Sub\Payment\Gateways\Class_Mock_Gateway(); }, 10, 0);
+\Eligius_Sub\Payment\Gateways\Class_Mock_Gateway::reset(true);
+$res = dispatch('POST', '/payments/create', $hashI, array('plan_key' => 'monthly', 'gateway' => 'zarinpal'));
+$d = $res->get_data()['data'] ?? array();
+$authI = (string) ($d['authority'] ?? '');
+T('L12c. first paid purchase created (authority captured)',
+    201 === $res->get_status() && '' !== $authI);
+$payI = (int) ($d['payment_id'] ?? 0);
+clear_rl(array(array('payment_callback_authority', $authI, 600)));
+wp_set_current_user(0);
+$res = dispatch('GET', '/payments/callback/zarinpal', null, array('authority' => $authI, 'Status' => 'OK'));
+$loc = (string) ($res->get_headers()['Location'] ?? '');
+T('L12c2. callback verified', 302 === $res->get_status() && false !== strpos($loc, 'status=verified'));
+
+// L12d: cashback credited (5% of 150,000 IRT = 7,500) + referral both sides.
+wp_set_current_user($uI);
+$res = dispatch('GET', '/credits/me', $hashI);
+$d = $res->get_data()['data'] ?? array();
+T('L12d. invitee balance = cashback 7,500 + invitee bonus 30,000 = 37,500',
+    200 === $res->get_status() && 37500 === (int) ($d['balance_irt'] ?? 0));
+wp_set_current_user($uH);
+$res = dispatch('GET', '/credits/me', $hashH);
+$d = $res->get_data()['data'] ?? array();
+T('L12d2. inviter balance = 50,000 (referral bonus)',
+    200 === $res->get_status() && 50000 === (int) ($d['balance_irt'] ?? 0));
+$res = dispatch('GET', '/referrals/me', $hashH);
+$d = $res->get_data()['data'] ?? array();
+T('L12d3. inviter stats: 1 invited, 1 rewarded',
+    200 === $res->get_status() && 1 === (int) ($d['total_invited'] ?? 0)
+    && 1 === (int) ($d['rewarded_count'] ?? -1));
+
+// L12e: inviter buys using credits → 20% cap of 150,000 = 30,000 → pays 120,000.
+wp_set_current_user($uH);
+clear_rl(array(
+    array('payment_create_user', $uH, 3600),
+    array('payment_callback_ip', '127.0.0.1', 300),
+));
+$res = dispatch('POST', '/payments/create', $hashH, array('plan_key' => 'monthly', 'gateway' => 'zarinpal', 'use_credit' => '1'));
+$d = $res->get_data()['data'] ?? array();
+$authH = (string) ($d['authority'] ?? '');
+T('L12e. redeem caps at 20% (pays 120,000 from 150,000)',
+    201 === $res->get_status() && 120000 === (int) ($d['amount_irt'] ?? 0)
+    && 30000 === (int) ($d['credits_used'] ?? 0));
+clear_rl(array(array('payment_callback_authority', $authH, 600)));
+wp_set_current_user(0);
+$res = dispatch('GET', '/payments/callback/zarinpal', null, array('authority' => $authH, 'Status' => 'OK'));
+T('L12e2. redeemed purchase callback verified', 302 === $res->get_status());
+wp_set_current_user($uH);
+$res = dispatch('GET', '/credits/me', $hashH);
+$d = $res->get_data()['data'] ?? array();
+// 50,000 - 30,000 (redeem) + cashback 5% of 120,000 = 6,000 → 26,000.
+T('L12e3. inviter balance = 26,000 after redeem + cashback',
+    200 === $res->get_status() && 26000 === (int) ($d['balance_irt'] ?? 0));
+
+// Cleanup L12.
+foreach (array($uH, $uI) as $u) {
+    $wpdb->query("DELETE FROM wp_eligius_device_transfers WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_license_events WHERE license_id IN (SELECT id FROM (SELECT id FROM wp_eligius_licenses WHERE user_id = $u) t)");
+    $wpdb->query("DELETE FROM wp_eligius_licenses WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_payments WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_devices WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_credit_events WHERE user_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_referrals WHERE inviter_id = $u OR invitee_id = $u");
+    $wpdb->query("DELETE FROM wp_eligius_referral_codes WHERE user_id = $u");
+}
+
 // P9.2 fixture cleanup (plans + users; license_events cascade above).
 $wpdb->query("DELETE FROM wp_eligius_plans WHERE plan_key IN ('ep-vol', 'ep-free')");
 foreach (array($uC, $uD, $uE) as $u) {

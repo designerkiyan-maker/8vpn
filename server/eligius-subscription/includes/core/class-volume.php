@@ -16,6 +16,12 @@ class Class_Volume {
     /** Per-report delta cap (1 TB) — mirrors the legacy eligius_usage_cap. */
     const MAX_REPORT_BYTES = 1099511627776; // 2^40
 
+    /** P9.2.3 daily-free plan: 200 MB per calendar day (UTC), a retention
+     *  policy offered to users whose trial is spent and who hold no active
+     *  paid subscription. The plan row is virtual — no plans row exists. */
+    const DAILY_FREE_BYTES = 209715200; // 200 × 1024 × 1024
+    const DAILY_FREE_PLAN_KEY = 'daily_free';
+
     /** GiB → bytes (null volume → null quota = unlimited). */
     public static function quota_bytes( $volume_gb ) {
         if ( null === $volume_gb || (int) $volume_gb < 1 ) {

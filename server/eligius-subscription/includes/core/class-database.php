@@ -29,6 +29,9 @@ class Class_Database {
         'eligius_payment_idempotency',
         'eligius_audit_logs',
         'eligius_rate_limits', // Phase 6 M-3: atomic rate-limit counters (no FKs — ephemeral rows)
+        'eligius_credit_events', // P9.2.4 loyalty/wallet ledger
+        'eligius_referral_codes', // P9.2.4 unique invite codes
+        'eligius_referrals',      // P9.2.4 invite links (inviter→invitee)
     ];
 
     /**
@@ -91,6 +94,9 @@ class Class_Database {
         // usage card resets on a new purchase because a fresh license row
         // starts at zero).
         self::migrate_licenses_period_stats();
+
+        // P9.2.4 migration: payments.credits_used (loyalty redemption).
+        self::migrate_payments_credits_used();
 
         return true;
     }
@@ -186,6 +192,26 @@ class Class_Database {
             if ('' !== $wpdb->last_error) {
                 error_log('eligius-subscription: failed to add ' . $column . ' to ' . $table . ': ' . $wpdb->last_error);
             }
+        }
+    }
+
+    /**
+     * P9.2.4 migration: payments.credits_used BIGINT — the loyalty amount
+     * deducted from a purchase via the wallet. Idempotent column check.
+     */
+    private static function migrate_payments_credits_used() {
+        global $wpdb;
+        $table  = $wpdb->prefix . 'eligius_payments';
+        $exists = $wpdb->get_results(
+            "SHOW COLUMNS FROM `{$table}` LIKE 'credits_used'",
+            ARRAY_A
+        );
+        if ('' !== $wpdb->last_error || !empty($exists)) {
+            return;
+        }
+        $wpdb->query("ALTER TABLE `{$table}` ADD COLUMN `credits_used` BIGINT NOT NULL DEFAULT 0 AFTER `verified_at`");
+        if ('' !== $wpdb->last_error) {
+            error_log('eligius-subscription: failed to add credits_used to ' . $table . ': ' . $wpdb->last_error);
         }
     }
 
@@ -349,6 +375,7 @@ class Class_Database {
                     `gateway_response` JSON NULL,
                     `initiated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     `verified_at` DATETIME NULL DEFAULT NULL,
+                    `credits_used` BIGINT NOT NULL DEFAULT 0,
                     PRIMARY KEY (`id`),
                     UNIQUE KEY `uniq_gateway_ref` (`gateway_ref`),
                     KEY `idx_pay_user_status` (`user_id`, `status`),
@@ -418,6 +445,54 @@ class Class_Database {
                     `processed_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (`id`),
                     UNIQUE KEY `uniq_idem_gateway_ref` (`gateway_ref`)
+                ){$tail}";
+
+            case 'eligius_credit_events':
+                // P9.2.4 loyalty/wallet ledger. Balance = SUM(signed amounts);
+                // redeem events carry a NEGATIVE amount, earnings positive.
+                return "CREATE TABLE IF NOT EXISTS `{$p}eligius_credit_events` (
+                    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `user_id` BIGINT UNSIGNED NOT NULL,
+                    `type` VARCHAR(32) NOT NULL,
+                    `amount` BIGINT NOT NULL,
+                    `ref_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+                    `payment_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    KEY `idx_credit_user` (`user_id`, `created_at`),
+                    KEY `idx_credit_payment` (`payment_id`),
+                    CONSTRAINT `fk_credit_user` FOREIGN KEY (`user_id`) REFERENCES `{$users}`(`ID`) ON DELETE CASCADE
+                ){$tail}";
+
+            case 'eligius_referral_codes':
+                // P9.2.4 unique invite codes (one per user).
+                return "CREATE TABLE IF NOT EXISTS `{$p}eligius_referral_codes` (
+                    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `user_id` BIGINT UNSIGNED NOT NULL,
+                    `code` VARCHAR(12) NOT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uniq_code` (`code`),
+                    UNIQUE KEY `uniq_code_user` (`user_id`),
+                    CONSTRAINT `fk_refcode_user` FOREIGN KEY (`user_id`) REFERENCES `{$users}`(`ID`) ON DELETE CASCADE
+                ){$tail}";
+
+            case 'eligius_referrals':
+                // P9.2.4 invite links. status: PENDING until the invitee's
+                // FIRST verified paid purchase flips it to REWARDED.
+                return "CREATE TABLE IF NOT EXISTS `{$p}eligius_referrals` (
+                    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `inviter_id` BIGINT UNSIGNED NOT NULL,
+                    `invitee_id` BIGINT UNSIGNED NOT NULL,
+                    `code` VARCHAR(12) NOT NULL,
+                    `status` ENUM('PENDING','REWARDED') NOT NULL DEFAULT 'PENDING',
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    `rewarded_at` DATETIME NULL DEFAULT NULL,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uniq_invitee` (`invitee_id`),
+                    KEY `idx_referral_inviter` (`inviter_id`, `status`),
+                    CONSTRAINT `fk_ref_inviter` FOREIGN KEY (`inviter_id`) REFERENCES `{$users}`(`ID`) ON DELETE CASCADE,
+                    CONSTRAINT `fk_ref_invitee` FOREIGN KEY (`invitee_id`) REFERENCES `{$users}`(`ID`) ON DELETE CASCADE
                 ){$tail}";
 
             case 'eligius_audit_logs':

@@ -66,6 +66,15 @@ class Class_License_Manager {
                 return $this->build_response($trial, $device_id);
             }
 
+            // P9.2.3: the daily-free retention plan — offered only after the
+            // trial has been used (has_trial_ever) and no license is active.
+            if (Class_License_Repository::has_trial_ever($user_id)) {
+                $daily = Class_License_Repository::ensure_daily_free($user_id);
+                if ($daily) {
+                    return $this->build_response($daily, $device_id);
+                }
+            }
+
             // Phase 5b: surface REAL trial eligibility (server-side gate =
             // has_trial_ever, doc 05 §3.1/CD-6) so the client only shows the
             // trial banner when the backend says the account qualifies.
@@ -122,18 +131,24 @@ class Class_License_Manager {
     /** P9.2: quota fields for a (plan_key, used) pair — also used by the usage route.
      *  P9.2.1 (owner «۱۰ روز ۱۰ گیگ» on the trial row): the quota is driven
      *  PURELY by volume_gb — plan_type no longer gates it, so a trial/free/
-     *  timed row with a set volume enforces the quota too. */
+     *  timed row with a set volume enforces the quota too.
+     *  P9.2.3: the virtual 'daily_free' plan (200 MB/day) has no plans row. */
     public function volume_fields_for($plan_key, $used) {
         global $wpdb;
-        $plan = $wpdb->get_row($wpdb->prepare(
-            "SELECT volume_gb FROM {$wpdb->prefix}eligius_plans WHERE plan_key = %s LIMIT 1",
-            (string) $plan_key
-        ));
-        if ('' !== $wpdb->last_error) {
-            // Fail-open: a broken plans read must never invalidate a license.
-            $plan = null;
+        $total = null;
+        if (Class_Volume::DAILY_FREE_PLAN_KEY === (string) $plan_key) {
+            $total = Class_Volume::DAILY_FREE_BYTES;
+        } else {
+            $plan = $wpdb->get_row($wpdb->prepare(
+                "SELECT volume_gb FROM {$wpdb->prefix}eligius_plans WHERE plan_key = %s LIMIT 1",
+                (string) $plan_key
+            ));
+            if ('' !== $wpdb->last_error) {
+                // Fail-open: a broken plans read must never invalidate a license.
+                $plan = null;
+            }
+            $total = (null !== $plan) ? Class_Volume::quota_bytes($plan->volume_gb) : null;
         }
-        $total = (null !== $plan) ? Class_Volume::quota_bytes($plan->volume_gb) : null;
         $used = max(0, (int) $used);
         return [
             'volume_used_bytes'  => $used,
@@ -156,6 +171,27 @@ class Class_License_Manager {
         if (!$license) {
             $trial = Class_License_Repository::get_active_trial($user_id);
             if (!$trial) {
+                // P9.2.3: daily-free retention after the used trial.
+                if (Class_License_Repository::has_trial_ever($user_id)) {
+                    $daily = Class_License_Repository::ensure_daily_free($user_id);
+                    if ($daily) {
+                        if ($this->volume_fields($daily)['volume_exhausted']) {
+                            return [
+                                'valid'      => false,
+                                'error'      => 'VOLUME_EXHAUSTED',
+                                'license_id' => (int) $daily->id,
+                                'plan_key'   => (string) $daily->plan_key,
+                                'expires_at' => (string) $daily->expires_at,
+                            ];
+                        }
+                        return [
+                            'valid'      => true,
+                            'license_id' => (int) $daily->id,
+                            'plan_key'   => (string) $daily->plan_key,
+                            'expires_at' => (string) $daily->expires_at,
+                        ];
+                    }
+                }
                 return ['valid' => false, 'error' => 'NO_ACTIVE_LICENSE'];
             }
             // P9.2: quota gate applies to trials too (plan-driven volume_gb).
@@ -383,14 +419,57 @@ class Class_License_Manager {
         // starts when the trial would have ended; the trial row stays TRIAL
         // and is expired later by the daily cron. Applies only when the same
         // plan is NOT already active (renewal-extend above wins).
+        //
+        // P9.2.2 (owner bug report): if the trial is still within its time
+        // window but its QUOTA is exhausted, the new purchase must replace it
+        // IMMEDIATELY — otherwise the user stays stuck behind the exhausted
+        // trial (get_current keeps serving it, "volume exhausted" persists
+        // even after logout). An exhausted trial is retired (REVOKED) right
+        // away so the fresh ACTIVE license becomes current.
         $started_at = Class_UTC_Time::mysql_utc();
+        $trial_exhausted = false;
+        if ($existing && 'TRIAL' === $existing->status && !$plan->is_trial) {
+            $trial_vol = $this->volume_fields_for($existing->plan_key, (int) ($existing->used_bytes ?? 0));
+            $trial_exhausted = (bool) $trial_vol['volume_exhausted'];
+        }
         if (!$active_same_plan
             && $existing
             && 'TRIAL' === $existing->status
             && !$plan->is_trial
             && $existing->expires_at > Class_UTC_Time::mysql_utc()
+            && !$trial_exhausted
         ) {
             $started_at = (string) $existing->expires_at;
+        }
+
+        // Retire an exhausted-but-unexpired trial so the new paid license is
+        // current immediately (P9.2.2).
+        if ($trial_exhausted && $existing && 'TRIAL' === $existing->status) {
+            $retired = $wpdb->query($wpdb->prepare(
+                "UPDATE {$wpdb->prefix}eligius_licenses
+                  SET status = 'REVOKED', updated_at = CURRENT_TIMESTAMP
+                  WHERE id = %d",
+                (int) $existing->id
+            ));
+            if (false === $retired || '' !== $wpdb->last_error) {
+                return new \WP_Error('eligius_db_update_failed', \Eligius_Sub\Core\Class_DB_Error::message('db', $wpdb->last_error), ['status' => 500]);
+            }
+            Class_Audit_Log_Repository::insert_license_event([
+                'license_id' => (int) $existing->id,
+                'user_id'    => (int) $user_id,
+                'device_id'  => $device_id,
+                'event_type' => 'license.revoked',
+                'old_status' => 'TRIAL',
+                'new_status' => 'REVOKED',
+                'details'    => ['reason' => 'trial_exhausted_replaced_by_purchase'],
+            ]);
+            Class_Audit_Log_Repository::insert_audit([
+                'user_id'    => (int) $user_id,
+                'license_id' => (int) $existing->id,
+                'event_type' => 'trial.superseded',
+                'severity'   => 'WARNING',
+                'details'    => ['reason' => 'exhausted_trial_replaced_by_purchase'],
+            ]);
         }
 
         // RENEWAL (doc 05 §4.1): same-plan payment while that plan is ACTIVE

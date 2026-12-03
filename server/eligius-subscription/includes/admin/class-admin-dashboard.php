@@ -17,7 +17,7 @@ class Class_Admin_Dashboard {
             wp_die('دسترسی کافی ندارید.');
         }
 
-        $stats  = Class_License_Repository::stats() ?: ['active' => 0, 'trials' => 0, 'revoked' => 0, 'expired' => 0, 'total' => 0];
+        $stats  = Class_License_Repository::stats() ?: ['active' => 0, 'trials' => 0, 'revoked' => 0, 'expired' => 0, 'total' => 0, 'revenue_irt' => 0, 'payers' => 0];
         $issuer = \Eligius_Sub\License\Class_License_Issuer::instance();
         $kid    = $issuer->key_id();
         ?>
@@ -47,6 +47,8 @@ class Class_Admin_Dashboard {
                     ['label' => 'Active trials', 'value' => $stats['trials'], 'color' => '#0073aa'],
                     ['label' => 'Expired', 'value' => $stats['expired'], 'color' => '#dba617'],
                     ['label' => 'Revoked', 'value' => $stats['revoked'], 'color' => '#d63638'],
+                    ['label' => 'Paying customers', 'value' => $stats['payers'], 'color' => '#6C3AD9'],
+                    ['label' => 'Verified revenue (IRT)', 'value' => number_format($stats['revenue_irt']), 'color' => '#2a9d5f'],
                     ['label' => 'Total rows', 'value' => $stats['total'], 'color' => '#50575e'],
                 ];
                 foreach ($cards as $card) :

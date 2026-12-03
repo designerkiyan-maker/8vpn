@@ -108,6 +108,7 @@ class Eligius_Subscription {
         \Eligius_Sub\Api\Class_Api_Controller::boot_rate_headers();
         \Eligius_Sub\Api\Class_License_Controller::instance();
         \Eligius_Sub\Api\Class_Device_Controller::instance();
+        \Eligius_Sub\Api\Class_Loyalty_Controller::instance();
 
         // Admin pages (hook admin_menu via Class_Admin_Menu) + gateway settings.
         \Eligius_Sub\Admin\Class_Admin_Menu::instance();

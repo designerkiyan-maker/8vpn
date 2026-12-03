@@ -138,6 +138,82 @@ class Class_License_Repository extends Class_Repository_Base {
         return null === $row ? null : (int) $row['used_bytes'];
     }
 
+    /**
+     * P9.2.3: the daily-free license row for a user — one ACTIVE row with
+     * plan_key 'daily_free' whose expires_at is the end of the current UTC
+     * day. If it exists and is still within today it is returned as-is (the
+     * used_bytes column carries today's consumption); otherwise it is
+     * (re)created / reset for today. Returns the row or null on DB failure.
+     */
+    public static function ensure_daily_free($user_id) {
+        global $wpdb;
+        $table = self::table();
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM `{$table}` WHERE user_id = %d AND plan_key = %s ORDER BY id DESC LIMIT 1",
+            (int) $user_id,
+            Class_Volume::DAILY_FREE_PLAN_KEY
+        ));
+        if ('' !== $wpdb->last_error) {
+            return null;
+        }
+        $end_of_today = gmdate('Y-m-d 23:59:59');
+        $now = Class_UTC_Time::mysql_utc();
+
+        if (null === $row) {
+            // No row yet — create today's fresh one.
+            $id = self::create([
+                'user_id'       => (int) $user_id,
+                'plan_key'      => Class_Volume::DAILY_FREE_PLAN_KEY,
+                'plan_label'    => 'رایگان روزانه',
+                'duration_days' => 1,
+                'started_at'    => $now,
+                'expires_at'    => $end_of_today,
+                'status'        => 'ACTIVE',
+                'source'        => 'daily_free',
+            ]);
+            if (0 === $id || '' !== $wpdb->last_error) {
+                return null;
+            }
+            return $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM `{$table}` WHERE id = %d", $id
+            ));
+        }
+
+        // Expired / non-active → refresh for today.
+        if ($row->expires_at <= $now || 'ACTIVE' !== $row->status) {
+            $wpdb->query($wpdb->prepare(
+                "UPDATE `{$table}` SET
+                    status = 'ACTIVE',
+                    started_at = %s,
+                    expires_at = %s,
+                    used_bytes = 0,
+                    used_rx_bytes = 0,
+                    used_tx_bytes = 0,
+                    used_duration_ms = 0,
+                    used_sessions = 0,
+                    updated_at = %s
+                 WHERE id = %d",
+                $now,
+                $end_of_today,
+                $now,
+                (int) $row->id
+            ));
+            if ('' !== $wpdb->last_error) {
+                return null;
+            }
+            $row->status = 'ACTIVE';
+            $row->started_at = $now;
+            $row->expires_at = $end_of_today;
+            $row->used_bytes = 0;
+            $row->used_rx_bytes = 0;
+            $row->used_tx_bytes = 0;
+            $row->used_duration_ms = 0;
+            $row->used_sessions = 0;
+        }
+
+        return $row;
+    }
+
     /** Create a license row; returns insert id or 0 on failure. */
     public static function create(array $data) {
         $defaults = [
@@ -198,25 +274,36 @@ class Class_License_Repository extends Class_Repository_Base {
     /** Admin listing with filters (doc 03 §8.3). */
     public static function admin_list($filters = [], $page = 1, $per_page = 20) {
         global $wpdb;
-        $table = self::table();
+        $table  = self::table();
+        $users  = $wpdb->users;
+        $plans  = $wpdb->prefix . 'eligius_plans';
+        $devs   = $wpdb->prefix . 'eligius_devices';
 
         $where  = 'WHERE 1=1';
         $params = [];
         if (!empty($filters['user_id'])) {
-            $where   .= ' AND user_id = %d';
+            $where   .= ' AND l.user_id = %d';
             $params[] = (int) $filters['user_id'];
         }
         if (!empty($filters['status'])) {
-            $where   .= ' AND status = %s';
+            $where   .= ' AND l.status = %s';
             $params[] = (string) $filters['status'];
         }
         if (!empty($filters['plan_key'])) {
-            $where   .= ' AND plan_key = %s';
+            $where   .= ' AND l.plan_key = %s';
             $params[] = (string) $filters['plan_key'];
         }
 
         $offset = max(0, ((int) $page - 1) * (int) $per_page);
-        $sql    = "SELECT * FROM `{$table}` {$where} ORDER BY id DESC LIMIT %d OFFSET %d";
+        $sql    = "SELECT l.*, u.user_login, u.user_email, u.display_name,
+                          p.label AS plan_label, p.volume_gb AS plan_volume_gb,
+                          d.label AS device_label
+                     FROM `{$table}` l
+                     LEFT JOIN `{$users}` u ON u.ID = l.user_id
+                     LEFT JOIN `{$plans}` p ON p.plan_key = l.plan_key
+                     LEFT JOIN `{$devs}` d ON d.id = l.device_id
+                     {$where}
+                     ORDER BY l.id DESC LIMIT %d OFFSET %d";
         array_push($params, (int) $per_page, $offset);
 
         return $wpdb->get_results($wpdb->prepare($sql, $params));
@@ -241,6 +328,18 @@ class Class_License_Repository extends Class_Repository_Base {
         if (self::had_error() || null === $row) {
             return null;
         }
-        return array_map('intval', $row);
+        $stats = array_map('intval', $row);
+
+        // P9.2.2 admin: verified revenue (IRT) + distinct paying customers.
+        $pay = $wpdb->get_row(
+            "SELECT COALESCE(SUM(amount), 0) AS revenue,
+                    COUNT(DISTINCT user_id) AS payers
+               FROM {$wpdb->prefix}eligius_payments
+              WHERE status = 'VERIFIED'"
+        );
+        $stats['revenue_irt'] = $pay ? (int) $pay->revenue : 0;
+        $stats['payers']       = $pay ? (int) $pay->payers : 0;
+
+        return $stats;
     }
 }

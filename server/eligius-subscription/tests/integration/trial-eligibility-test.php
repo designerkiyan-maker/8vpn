@@ -88,12 +88,15 @@ T('E2. trial granted: status serves TRIAL',
 // ---- E3: second trial rejected + eligibility flips to false forever ----------
 $resTrial2 = rest_req('POST', '/licenses/trial', $hash30);
 T('E3. second trial: 409 CONFLICT', 409 === $resTrial2->get_status());
-// Expire the trial so the status falls into the NO_ACTIVE_LICENSE branch.
+// Expire the trial so the status falls into the daily-free retention branch
+// (P9.2.3): after the used trial, the user is served the 200 MB/day plan
+// instead of NO_ACTIVE_LICENSE — and trial_eligible is never offered again.
 $wpdb->query("UPDATE wp_eligius_licenses SET expires_at = '2020-01-01 00:00:00' WHERE user_id = $u30 AND status = 'TRIAL'");
 list($code3, $st3) = status_of($hash30);
-T('E3b. after the trial is gone, trial_eligible = FALSE (previous trial - no new offer)',
-    200 === $code3 && 'NO_ACTIVE_LICENSE' === ($st3['error'] ?? '')
-    && false === ($st3['trial_eligible'] ?? true));
+T('E3b. after the trial is gone, daily-free is served (no new trial offer)',
+    200 === $code3 && true === ($st3['valid'] ?? false)
+    && 'daily_free' === ($st3['plan_key'] ?? '')
+    && !($st3['trial_eligible'] ?? false));
 
 // ---- E4: PENDING device with a paid subscription elsewhere: transfer path ----
 update_user_meta($u31, 'mobile', '09123331111');
