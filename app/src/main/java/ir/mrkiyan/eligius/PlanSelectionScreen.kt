@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,6 +65,8 @@ fun PlanSelectionScreen(onBack: () -> Unit) {
     var confirmPlan by remember { mutableStateOf<ir.mrkiyan.eligius.api.model.PlanData?>(null) }
     var activatingKey by remember { mutableStateOf<String?>(null) }
     var activatedKey by remember { mutableStateOf<String?>(null) }
+    // P9.2.4: use wallet credits on the purchase (up to 20% server-side).
+    var useCredit by remember { mutableStateOf(false) }
 
     fun doBuy(plan: ir.mrkiyan.eligius.api.model.PlanData) {
         buying = true
@@ -71,7 +75,8 @@ fun PlanSelectionScreen(onBack: () -> Unit) {
                 val response = RetrofitClient.paymentApi.createPayment(
                     mapOf(
                         "plan_key" to plan.planKey,
-                        "gateway" to "zarinpal"
+                        "gateway" to "zarinpal",
+                        "use_credit" to (if (useCredit) "1" else "0")
                     )
                 )
                 if (response.isSuccessful) {
@@ -282,18 +287,30 @@ fun PlanSelectionScreen(onBack: () -> Unit) {
                 )
             },
             text = {
-                Text(
-                    if (isFree)
-                        "پلن «${plan.label}» — ${plan.durationDays} روز" +
-                            (plan.volumeGb?.let { " — $it گیگابایت" } ?: "") +
-                            "\n\nروی حساب شما فعال شود؟ فعال‌سازی پلن رایگان برای هر حساب فقط یک‌بار ممکن است."
-                    else
-                        "پلن «${plan.label}» — ${plan.durationDays} روز" +
-                            (plan.volumeGb?.let { " — $it گیگابایت" } ?: "") +
-                            "\n\nمبلغ: ${plan.priceIrt / 10} تومان" +
-                            (if (plan.discountPercent > 0) " (با ${plan.discountPercent}٪ تخفیف)" else "") +
-                            "\n\nبرای پرداخت به درگاه منتقل می‌شوید. ادامه می‌دهید؟"
-                )
+                Column {
+                    Text(
+                        if (isFree)
+                            "پلن «${plan.label}» — ${plan.durationDays} روز" +
+                                (plan.volumeGb?.let { " — $it گیگابایت" } ?: "") +
+                                "\n\nروی حساب شما فعال شود؟ فعال‌سازی پلن رایگان برای هر حساب فقط یک‌بار ممکن است."
+                        else
+                            "پلن «${plan.label}» — ${plan.durationDays} روز" +
+                                (plan.volumeGb?.let { " — $it گیگابایت" } ?: "") +
+                                "\n\nمبلغ: ${plan.priceIrt / 10} تومان" +
+                                (if (plan.discountPercent > 0) " (با ${plan.discountPercent}٪ تخفیف)" else "") +
+                                "\n\nبرای پرداخت به درگاه منتقل می‌شوید. ادامه می‌دهید؟"
+                    )
+                    if (!isFree) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(
+                                checked = useCredit,
+                                onCheckedChange = { useCredit = it }
+                            )
+                            Text("استفاده از اعتبار من (تا ۲۰٪ مبلغ)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {

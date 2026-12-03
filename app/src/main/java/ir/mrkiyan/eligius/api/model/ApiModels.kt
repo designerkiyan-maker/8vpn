@@ -173,3 +173,31 @@ data class PaymentHistoryData(
     val payments: List<PaymentStatusData> = emptyList(),
     val page: Int = 1
 )
+
+/** P9.2.4: loyalty wallet — balance + recent ledger. */
+data class CreditsData(
+    @Json(name = "balance_irt") val balanceIrt: Long = 0,
+    val recent: List<CreditEventData> = emptyList()
+)
+
+data class CreditEventData(
+    val type: String = "",
+    val amount: Long = 0,
+    @Json(name = "ref_user_id") val refUserId: Long? = null,
+    @Json(name = "payment_id") val paymentId: Long? = null,
+    @Json(name = "created_at") val createdAt: String = ""
+)
+
+/** P9.2.4: referral profile. */
+data class ReferralData(
+    val code: String = "",
+    @Json(name = "total_invited") val totalInvited: Int = 0,
+    @Json(name = "rewarded_count") val rewardedCount: Int = 0,
+    @Json(name = "inviter_reward") val inviterReward: Long = 0,
+    @Json(name = "invitee_reward") val inviteeReward: Long = 0
+)
+
+/** P9.2.4: response of POST /referrals/bind. */
+data class ReferralBindData(
+    @Json(name = "inviter_id") val inviterId: Long = 0
+)

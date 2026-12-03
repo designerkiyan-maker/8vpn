@@ -256,6 +256,8 @@ fun AccountScreen(back: () -> Unit) {
                 )
             }
             ShareQrCard()
+            // P9.2.4: loyalty wallet + referral (invite code, credits, bind).
+            LoyaltyCard()
             DevicesCard()
             // P9.2.1 (owner directive): ALL state-changing operations ask first —
             // logout disconnects the tunnel and drops the session.

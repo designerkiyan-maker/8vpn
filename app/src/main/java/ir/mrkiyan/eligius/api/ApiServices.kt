@@ -2,11 +2,14 @@ package ir.mrkiyan.eligius.api
 
 import ir.mrkiyan.eligius.api.model.ApiResponse
 import ir.mrkiyan.eligius.api.model.ChallengeData
+import ir.mrkiyan.eligius.api.model.CreditsData
 import ir.mrkiyan.eligius.api.model.DeviceListData
 import ir.mrkiyan.eligius.api.model.DeviceVerifyData
 import ir.mrkiyan.eligius.api.model.FreeActivationData
 import ir.mrkiyan.eligius.api.model.LicenseStatusData
 import ir.mrkiyan.eligius.api.model.PlanListData
+import ir.mrkiyan.eligius.api.model.ReferralBindData
+import ir.mrkiyan.eligius.api.model.ReferralData
 import ir.mrkiyan.eligius.api.model.RevocationListData
 import ir.mrkiyan.eligius.api.model.TransferStartData
 import ir.mrkiyan.eligius.api.model.TransferVerifyData
@@ -85,4 +88,18 @@ interface DeviceApiService {
     suspend fun verifyTransfer(
         @Body body: Map<String, String>
     ): Response<ApiResponse<TransferVerifyData>>
+}
+
+/** P9.2.4: loyalty / referral endpoints. */
+interface LoyaltyApiService {
+    @GET("credits/me")
+    suspend fun getCredits(): Response<ApiResponse<CreditsData>>
+
+    @GET("referrals/me")
+    suspend fun getReferral(): Response<ApiResponse<ReferralData>>
+
+    @POST("referrals/bind")
+    suspend fun bindReferral(
+        @Body body: Map<String, String>
+    ): Response<ApiResponse<ReferralBindData>>
 }

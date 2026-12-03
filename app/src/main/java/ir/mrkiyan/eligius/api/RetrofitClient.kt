@@ -75,6 +75,7 @@ object RetrofitClient {
     @Volatile private var licenseApiInstance: LicenseApiService? = null
     @Volatile private var deviceApiInstance: DeviceApiService? = null
     @Volatile private var paymentApiInstance: ir.mrkiyan.eligius.api.PaymentApiService? = null
+    @Volatile private var loyaltyApiInstance: LoyaltyApiService? = null
 
     private val retrofit: Retrofit
         get() = retrofitInstance ?: synchronized(this) {
@@ -101,6 +102,11 @@ object RetrofitClient {
             paymentApiInstance ?: retrofit.create(ir.mrkiyan.eligius.api.PaymentApiService::class.java)
                 .also { paymentApiInstance = it }
         }
+    val loyaltyApi: LoyaltyApiService
+        get() = loyaltyApiInstance ?: synchronized(this) {
+            loyaltyApiInstance ?: retrofit.create(LoyaltyApiService::class.java)
+                .also { loyaltyApiInstance = it }
+        }
 
     /**
      * Phase 6: TEST-ONLY — drops the lazily built Retrofit and service
@@ -113,6 +119,7 @@ object RetrofitClient {
         retrofitInstance = null
         licenseApiInstance = null
         deviceApiInstance = null
+        loyaltyApiInstance = null
         paymentApiInstance = null
     }
 
